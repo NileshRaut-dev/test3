@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Makes SITE_DOMAIN an A record for SITE_IP in a zone kept at name.com.
+
+Without name.com credentials (a domain somebody else manages) it prints the
+record to add by hand and leaves; the next step waits for it to appear.
+Only the one record for SITE_DOMAIN is ever created or changed.
+"""
+import base64
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+API = os.environ.get("NAMECOM_API", "https://api.name.com").rstrip("/")
+
+
+def need(name):
+    v = os.environ.get(name, "").strip().lower().rstrip(".")
+    if not v:
+        sys.exit(f"The repository variable {name} is not set.")
+    return v
+
+
+def call(method, path, auth, body=None):
+    req = urllib.request.Request(API + path, method=method, data=json.dumps(body).encode() if body else None,
+                                 headers={"Authorization": "Basic " + auth, "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        sys.exit(f"name.com refused ({method} {path.split('?')[0]}): HTTP {e.code} {e.read()[:300].decode(errors='replace')}")
+    except OSError as e:
+        sys.exit(f"name.com could not be reached: {e}")
+
+
+def main():
+    domain, zone, ip = need("SITE_DOMAIN"), need("DNS_ZONE"), need("SITE_IP")
+    if domain != zone and not domain.endswith("." + zone):
+        sys.exit(f"{domain} is not inside the zone {zone}.")
+    host = domain[: -len(zone)].rstrip(".")          # "" for the zone itself
+    user, token = os.environ.get("NAMECOM_USERNAME", "").strip(), os.environ.get("NAMECOM_TOKEN", "").strip()
+    if not user or not token:
+        print(f"No DNS credentials: add this record where {zone} is managed, and this run continues when it appears:\n"
+              f"    type A    name {host or '@'}    value {ip}")
+        print(f"::notice title=DNS record needed::Add an A record: name {host or '@'} in {zone}, value {ip}")
+        return
+    auth = base64.b64encode(f"{user}:{token}".encode()).decode()
+    records, page = [], 1
+    while page:
+        got = call("GET", f"/v4/domains/{zone}/records?perPage=1000&page={page}", auth)
+        records += got.get("records") or []
+        page = got.get("nextPage") or 0
+    mine = [r for r in records if (r.get("host") or "") == host]
+    if any(r.get("type") == "CNAME" for r in mine):
+        sys.exit(f"{domain} already has a CNAME record. Remove it at name.com first: I do not delete records.")
+    a = [r for r in mine if r.get("type") == "A"]
+    if len(a) > 1:
+        sys.exit(f"{domain} has {len(a)} A records. Leave one at name.com: I do not delete records.")
+    want = {"host": host, "type": "A", "answer": ip, "ttl": 300}
+    if not a:
+        call("POST", f"/v4/domains/{zone}/records", auth, want)
+        print(f"Created: {domain} A {ip}")
+    elif a[0].get("answer") != ip:
+        call("PUT", f"/v4/domains/{zone}/records/{a[0]['id']}", auth, want)
+        print(f"Updated: {domain} A {a[0].get('answer')} -> {ip}")
+    else:
+        print(f"Already right: {domain} A {ip}")
+
+
+if __name__ == "__main__":
+    main()
