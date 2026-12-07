@@ -8,6 +8,7 @@ Only the one record for SITE_DOMAIN is ever created or changed.
 import base64
 import json
 import os
+import socket
 import sys
 import urllib.error
 import urllib.request
@@ -52,6 +53,15 @@ def main():
     if domain != zone and not domain.endswith("." + zone):
         sys.exit(f"{domain} is not inside the zone {zone}.")
     host = domain[: -len(zone)].rstrip(".")          # "" for the zone itself
+    # A name that already points at the server needs nothing from name.com:
+    # a record added by hand, or one made by an earlier deploy.
+    try:
+        now = sorted({i[4][0] for i in socket.getaddrinfo(domain, 80, socket.AF_INET, socket.SOCK_STREAM)})
+    except OSError:
+        now = []
+    if now == [ip]:
+        print(f"Already points at the server: {domain} A {ip}")
+        return
     user, token = os.environ.get("NAMECOM_USERNAME", "").strip(), os.environ.get("NAMECOM_TOKEN", "").strip()
     if not user or not token:
         print(f"No DNS credentials: add this record where {zone} is managed, and this run continues when it appears:\n"
