@@ -61,6 +61,17 @@ def main():
     # Say which of the usual causes it is, instead of name.com's bare "Permission Denied".
     hello, _ = status("/v4/hello", auth)
     if hello in (401, 403):
+        # What the saved values look like, without showing them.
+        looks = [f"the username has {len(user)} characters", f"the token has {len(token)} characters"]
+        if "@" in user:
+            looks.append("THE USERNAME IS AN EMAIL ADDRESS: name.com wants the account username instead")
+        if user.endswith("-test"):
+            looks.append("THE USERNAME ENDS IN -test: that is the practice pair, not production")
+        if any(c.isspace() for c in user + token):
+            looks.append("THERE IS A SPACE OR LINE BREAK INSIDE A VALUE")
+        if len(token) != 40:
+            looks.append("a name.com token is normally 40 characters")
+        print("Saved values: " + "; ".join(looks) + ".")
         sys.exit("name.com does not accept this username and token (HTTP %d). Check that NAMECOM_USERNAME is the account's "
                  "username (not the email, and not the one ending in -test), that NAMECOM_TOKEN is the production token, and, "
                  "if the account uses two-step verification, that API access is switched on at name.com (Account, Settings, "
