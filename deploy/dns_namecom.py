@@ -34,6 +34,18 @@ def call(method, path, auth, body=None):
         sys.exit(f"name.com could not be reached: {e}")
 
 
+def status(path, auth):
+    """The HTTP status of a GET, and the start of its answer: for telling causes apart."""
+    req = urllib.request.Request(API + path, headers={"Authorization": "Basic " + auth})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.status, r.read()[:300].decode(errors="replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()[:300].decode(errors="replace")
+    except OSError as e:
+        sys.exit(f"name.com could not be reached: {e}")
+
+
 def main():
     domain, zone, ip = need("SITE_DOMAIN"), need("DNS_ZONE"), need("SITE_IP")
     if domain != zone and not domain.endswith("." + zone):
@@ -46,6 +58,19 @@ def main():
         print(f"::notice title=DNS record needed::Add an A record: name {host or '@'} in {zone}, value {ip}")
         return
     auth = base64.b64encode(f"{user}:{token}".encode()).decode()
+    # Say which of the usual causes it is, instead of name.com's bare "Permission Denied".
+    hello, _ = status("/v4/hello", auth)
+    if hello in (401, 403):
+        sys.exit("name.com does not accept this username and token (HTTP %d). Check that NAMECOM_USERNAME is the account's "
+                 "username (not the email, and not the one ending in -test), that NAMECOM_TOKEN is the production token, and, "
+                 "if the account uses two-step verification, that API access is switched on at name.com (Account, Settings, "
+                 "API Token)." % hello)
+    code, body = status(f"/v4/domains/{zone}", auth)
+    if code in (403, 404):
+        mine = call("GET", "/v4/domains?perPage=1000", auth).get("domains") or []
+        sys.exit(f"The name.com account signs in fine, but {zone} is not one of its {len(mine)} domains (HTTP {code}). "
+                 f"Use the token of the account that owns {zone}, or add the record there by hand: "
+                 f"type A, name {host or '@'}, value {ip}.")
     records, page = [], 1
     while page:
         got = call("GET", f"/v4/domains/{zone}/records?perPage=1000&page={page}", auth)
