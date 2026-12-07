@@ -13,6 +13,7 @@ import urllib.error
 import urllib.request
 
 API = os.environ.get("NAMECOM_API", "https://api.name.com").rstrip("/")
+V = "/v4"
 
 
 def need(name):
@@ -59,7 +60,14 @@ def main():
         return
     auth = base64.b64encode(f"{user}:{token}".encode()).decode()
     # Say which of the usual causes it is, instead of name.com's bare "Permission Denied".
-    hello, _ = status("/v4/hello", auth)
+    # name.com has two API addresses (the older v4 and the newer core/v1): use whichever lets us in.
+    global V
+    hello, said = status("/v4/hello", auth)
+    if hello in (401, 403):
+        core, core_said = status("/core/v1/hello", auth)
+        print(f"name.com answered: v4 HTTP {hello} {said.strip()[:120]} | core/v1 HTTP {core} {core_said.strip()[:120]}")
+        if core == 200:
+            V, hello = "/core/v1", 200
     if hello in (401, 403):
         # What the saved values look like, without showing them.
         looks = [f"the username has {len(user)} characters", f"the token has {len(token)} characters"]
@@ -76,15 +84,15 @@ def main():
                  "username (not the email, and not the one ending in -test), that NAMECOM_TOKEN is the production token, and, "
                  "if the account uses two-step verification, that API access is switched on at name.com (Account, Settings, "
                  "API Token)." % hello)
-    code, body = status(f"/v4/domains/{zone}", auth)
+    code, body = status(V + f"/domains/{zone}", auth)
     if code in (403, 404):
-        mine = call("GET", "/v4/domains?perPage=1000", auth).get("domains") or []
+        mine = call("GET", V + "/domains?perPage=1000", auth).get("domains") or []
         sys.exit(f"The name.com account signs in fine, but {zone} is not one of its {len(mine)} domains (HTTP {code}). "
                  f"Use the token of the account that owns {zone}, or add the record there by hand: "
                  f"type A, name {host or '@'}, value {ip}.")
     records, page = [], 1
     while page:
-        got = call("GET", f"/v4/domains/{zone}/records?perPage=1000&page={page}", auth)
+        got = call("GET", V + f"/domains/{zone}/records?perPage=1000&page={page}", auth)
         records += got.get("records") or []
         page = got.get("nextPage") or 0
     mine = [r for r in records if (r.get("host") or "") == host]
@@ -95,10 +103,10 @@ def main():
         sys.exit(f"{domain} has {len(a)} A records. Leave one at name.com: I do not delete records.")
     want = {"host": host, "type": "A", "answer": ip, "ttl": 300}
     if not a:
-        call("POST", f"/v4/domains/{zone}/records", auth, want)
+        call("POST", V + f"/domains/{zone}/records", auth, want)
         print(f"Created: {domain} A {ip}")
     elif a[0].get("answer") != ip:
-        call("PUT", f"/v4/domains/{zone}/records/{a[0]['id']}", auth, want)
+        call("PUT", V + f"/domains/{zone}/records/{a[0]['id']}", auth, want)
         print(f"Updated: {domain} A {a[0].get('answer')} -> {ip}")
     else:
         print(f"Already right: {domain} A {ip}")
